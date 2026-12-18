@@ -11,6 +11,14 @@ from . import protocol as p
 from .auth import require_token, token_ok
 from .backends import get_backend
 
+from urllib.parse import urlparse
+
+
+def origin_ok(origin: str | None, host: str) -> bool:
+    if not origin:
+        return True   # non-browser clients send no Origin; they still need the token
+    return urlparse(origin).netloc == host
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -38,6 +46,15 @@ def stats():
 
 @app.websocket("/ws/input")
 async def ws_input(ws: WebSocket):
+    
+    ip = ws.client.host if ws.client else "unknown"
+    origin = ws.headers.get("origin")
+    host = ws.headers.get("host", "")
+    if not origin_ok(origin, host):
+        log.warning("rejected origin %r (host %r) from %s", origin, host, ip)
+        await ws.close(code=4403)
+        return
+    
     await ws.accept()
     try:
         first = await asyncio.wait_for(ws.receive_text(), timeout=5)
